@@ -1,0 +1,67 @@
+name: Windows Build (fork, no signing)
+
+# Fork-friendly Windows build that needs NO repository secrets.
+#
+# The official `release.yml` runs a signed/notarized multi-OS matrix and
+# fails on a bare fork (missing TAURI_SIGNING_PRIVATE_KEY / Apple secrets).
+# This workflow builds only the Windows MSI + NSIS installer + portable exe,
+# disabling updater-artifact signing via a config override so no key is needed.
+#
+# Trigger by pushing a tag like `win-v3.16.4`, or run it manually from the
+# Actions tab (workflow_dispatch) once it exists on the default branch.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'win-*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.3
+          run_install: false
+
+      - name: Install frontend deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows bundles (updater signing disabled)
+        shell: bash
+        run: pnpm tauri build -c '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cc-switch-windows
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/cc-switch.exe
+
+      - name: Create GitHub Release (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/cc-switch.exe
