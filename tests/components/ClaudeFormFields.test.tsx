@@ -35,6 +35,11 @@ vi.mock("@/components/providers/forms/CodexOAuthSection", () => ({
   CodexOAuthSection: () => <div data-testid="codex-oauth-section" />,
 }));
 
+// Stub the CodeMirror-based editor so jsdom doesn't have to run it.
+vi.mock("@/components/JsonEditor", () => ({
+  default: ({ id }: { id?: string }) => <textarea data-testid={id} />,
+}));
+
 type ClaudeFormFieldsProps = ComponentProps<typeof ClaudeFormFields>;
 
 const FormShell = ({ children }: PropsWithChildren) => {
@@ -172,5 +177,41 @@ describe("ClaudeFormFields", () => {
         "chatgpt-1",
       );
     });
+  });
+});
+
+describe("ClaudeFormFields · extra_headers / extra_body 可见性", () => {
+  beforeEach(() => {
+    modelFetchApiMock.fetchModelsForConfig.mockResolvedValue([]);
+  });
+
+  // 复用完整 props，覆写成「普通自定义 Claude 供应商」：关掉 Copilot/OAuth 预设，
+  // 置入非空 extraHeadersText 以自动展开高级区。
+  const renderCustomClaude = (category: ClaudeFormFieldsProps["category"]) =>
+    renderCopilotForm({
+      isCopilotPreset: false,
+      usesOAuth: false,
+      isCopilotAuthenticated: false,
+      isCodexOauthPreset: false,
+      isCodexOauthAuthenticated: false,
+      category,
+      extraHeadersText: '{"X-Test":"1"}',
+    });
+
+  it("编辑自定义供应商（category 为 undefined，存库后的真实形态）时仍显示字段", () => {
+    // 复现用户报告的 bug：编辑态 category=undefined，旧的 `=== "custom"` 判断会隐藏字段。
+    renderCustomClaude(undefined);
+    expect(screen.getByTestId("claude-extra-headers")).toBeInTheDocument();
+    expect(screen.getByTestId("claude-extra-body")).toBeInTheDocument();
+  });
+
+  it("新增自定义供应商（category 'custom'）时显示字段", () => {
+    renderCustomClaude("custom");
+    expect(screen.getByTestId("claude-extra-headers")).toBeInTheDocument();
+  });
+
+  it("官方供应商不显示字段", () => {
+    renderCustomClaude("official");
+    expect(screen.queryByTestId("claude-extra-headers")).not.toBeInTheDocument();
   });
 });
