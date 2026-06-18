@@ -49,7 +49,10 @@ import {
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { ExtraInjectionFields } from "./ExtraInjectionFields";
-import { parseExtraHeadersText } from "@/lib/extraInjection";
+import {
+  parseExtraHeadersText,
+  isCustomProviderCategory,
+} from "@/lib/extraInjection";
 import type {
   ProviderCategory,
   ClaudeApiFormat,
@@ -993,7 +996,7 @@ export function ClaudeFormFields({
               onChange={onCustomUserAgentChange}
             />
 
-            {category === "custom" && (
+            {isCustomProviderCategory(category) && (
               <ExtraInjectionFields
                 idPrefix="claude"
                 headersText={extraHeadersText}

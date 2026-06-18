@@ -1,3 +1,19 @@
+import type { ProviderCategory } from "@/types";
+
+/**
+ * 是否为「自定义供应商」——extra_headers / extra_body 只对这类放开。
+ *
+ * 自定义供应商**不持久化 category**：新建时表单态是 `"custom"`，存库后是 `undefined`
+ * （`AddProviderDialog` 仅在有 `presetCategory` 时才写 category）。因此编辑已存的自定义
+ * 供应商时 category 为 `undefined`——必须把「无分类」也算作自定义，否则编辑态会隐藏字段、
+ * 且保存时把配置清空。官方/第三方/聚合等预设都带明确 category，天然被排除。
+ */
+export function isCustomProviderCategory(
+  category: ProviderCategory | undefined | null,
+): boolean {
+  return category == null || category === "custom";
+}
+
 /**
  * 供应商级 extra_headers 文本解析（前端共用）。
  *

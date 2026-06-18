@@ -27,7 +27,10 @@ import {
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { ExtraInjectionFields } from "./ExtraInjectionFields";
-import { parseExtraHeadersText } from "@/lib/extraInjection";
+import {
+  parseExtraHeadersText,
+  isCustomProviderCategory,
+} from "@/lib/extraInjection";
 import { cn } from "@/lib/utils";
 import type {
   CodexApiFormat,
@@ -516,7 +519,7 @@ export function CodexFormFields({
               />
             </div>
 
-            {category === "custom" && (
+            {isCustomProviderCategory(category) && (
               <ExtraInjectionFields
                 idPrefix="codex"
                 headersText={extraHeadersText}

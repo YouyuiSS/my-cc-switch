@@ -112,6 +112,7 @@ import {
 } from "./helpers/opencodeFormUtils";
 import { HERMES_DEFAULT_CONFIG } from "./hooks/useHermesFormState";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import { isCustomProviderCategory } from "@/lib/extraInjection";
 import { useOpenClawLiveProviderIds } from "@/hooks/useOpenClaw";
 import { useHermesLiveProviderIds } from "@/hooks/useHermes";
 
@@ -1432,14 +1433,18 @@ function ProviderFormFull({
           ? customUserAgent.trim() || undefined
           : undefined,
       // extra_headers / extra_body：仅自定义供应商可配置（公司自有/异常网关的逃生口）。
+      // 用 isCustomProviderCategory 而非 `=== "custom"`：自定义供应商存库后 category 为
+      // undefined，编辑态必须仍算作自定义，否则保存会把配置清空。
       extraHeaders:
-        (appId === "claude" || appId === "codex") && category === "custom"
+        (appId === "claude" || appId === "codex") &&
+        isCustomProviderCategory(category)
           ? (parseObjectOrUndefined(extraHeadersText) as
               | Record<string, string>
               | undefined)
           : undefined,
       extraBody:
-        (appId === "claude" || appId === "codex") && category === "custom"
+        (appId === "claude" || appId === "codex") &&
+        isCustomProviderCategory(category)
           ? parseObjectOrUndefined(extraBodyText)
           : undefined,
       testConfig: testConfig.enabled ? testConfig : undefined,
