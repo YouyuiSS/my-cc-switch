@@ -16,7 +16,7 @@
 //! 算"可达"，但它对真实流量是坏的。熔断器只由 `proxy/forwarder.rs` 转发真实流量
 //! 的成败驱动（被动）。两者职责分离——可达性回答"能不能到"，真实流量回答"能不能用"。
 
-use reqwest::header::HeaderValue;
+use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -173,8 +173,10 @@ impl StreamCheckService {
         let client = crate::proxy::http_client::get();
         let timeout = std::time::Duration::from_secs(config.timeout_secs);
         let ua = Self::custom_user_agent(provider);
+        let extra_headers = Self::extra_headers(provider);
 
-        let result = Self::probe_reachability(&client, &base_url, timeout, ua).await;
+        let result =
+            Self::probe_reachability(&client, &base_url, timeout, ua, extra_headers).await;
         let response_time = start.elapsed().as_millis() as u64;
         Ok(Self::build_result(
             result,
@@ -221,6 +223,7 @@ impl StreamCheckService {
         base_url: &str,
         timeout: std::time::Duration,
         custom_ua: Option<HeaderValue>,
+        extra_headers: Vec<(HeaderName, HeaderValue)>,
     ) -> Result<u16, AppError> {
         let url = base_url.trim();
         if url.is_empty() {
@@ -235,6 +238,11 @@ impl StreamCheckService {
         // 复用供应商自定义 UA（部分网关按 UA 白名单放行），与转发路径口径一致。
         if let Some(ua) = custom_ua {
             req = req.header("user-agent", ua);
+        }
+        // 供应商自定义头（鉴权/路由），与转发路径口径一致。GET 探测无 body，
+        // content-* / host 在此无意义，无需像转发那样保护。
+        for (name, value) in extra_headers {
+            req = req.header(name, value);
         }
 
         match req.send().await {
@@ -306,6 +314,16 @@ impl StreamCheckService {
             .meta
             .as_ref()
             .and_then(|meta| meta.custom_user_agent_header().ok().flatten())
+    }
+
+    /// Provider 级自定义请求头（`meta.extraHeaders`），与转发路径共用单一口径。
+    /// 公司网关可能靠自定义头鉴权/路由，连通探测也需带上，否则会假性失败。
+    fn extra_headers(provider: &Provider) -> Vec<(HeaderName, HeaderValue)> {
+        provider
+            .meta
+            .as_ref()
+            .map(|meta| meta.extra_headers_parsed())
+            .unwrap_or_default()
     }
 
     // ===== 各应用 base_url 提取（settings_config 结构互不相同）=====

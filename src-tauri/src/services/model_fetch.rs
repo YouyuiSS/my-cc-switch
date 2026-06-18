@@ -4,7 +4,7 @@
 //! 主要面向第三方聚合站（硅基流动、OpenRouter 等），以及把 Anthropic
 //! 协议挂在兼容子路径上的官方供应商（DeepSeek、Kimi、智谱 GLM 等）。
 
-use reqwest::header::{HeaderValue, USER_AGENT};
+use reqwest::header::{HeaderName, HeaderValue, USER_AGENT};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -57,6 +57,7 @@ pub async fn fetch_models(
     is_full_url: bool,
     models_url_override: Option<&str>,
     user_agent: Option<HeaderValue>,
+    extra_headers: &[(HeaderName, HeaderValue)],
 ) -> Result<Vec<FetchedModel>, String> {
     if api_key.is_empty() {
         return Err("API Key is required to fetch models".to_string());
@@ -76,6 +77,11 @@ pub async fn fetch_models(
         // 与转发 / 检测路径共用同一 UA，避免"代理可用但取模型失败"。
         if let Some(ua) = &user_agent {
             request = request.header(USER_AGENT, ua.clone());
+        }
+        // 供应商自定义头（鉴权/路由），与转发 / 连通检测口径一致——公司网关若靠自定义头
+        // 放行 /models，缺了会假性失败。
+        for (name, value) in extra_headers {
+            request = request.header(name.clone(), value.clone());
         }
         let response = match request.send().await {
             Ok(r) => r,

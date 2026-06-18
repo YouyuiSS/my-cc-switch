@@ -1386,7 +1386,15 @@ impl RequestForwarder {
 
         // 过滤私有参数（以 `_` 开头的字段），防止内部信息泄露到上游
         // 默认使用空白名单，过滤所有 _ 前缀字段
-        let filtered_body = prepare_upstream_request_body(request_body);
+        let mut filtered_body = prepare_upstream_request_body(request_body);
+        // 供应商级 extra_body 注入：深合并进最终出站 body（私有 `_` 字段已在上一步过滤、
+        // 格式转换已在更早的 mapped_body 完成，此处是真正发往上游的 body）。叶子冲突时
+        // 供应商配置优先，以强制公司网关所需的非标参数（如关 thinking）。仅本地代理转发生效。
+        if let Some(extra) = provider.meta.as_ref().and_then(|m| m.extra_body.as_ref()) {
+            if extra.is_object() && filtered_body.is_object() {
+                deep_merge_json(&mut filtered_body, extra);
+            }
+        }
         // 出站 body 定稿后刷新真值（覆盖 Codex chat 上游模型覆写、转换层模型改写）
         if let Some(m) = filtered_body
             .get("model")
@@ -1807,6 +1815,24 @@ impl RequestForwarder {
                 "anthropic-version",
                 http::HeaderValue::from_static("2023-06-01"),
             );
+        }
+
+        // 供应商级 extra_headers：覆盖式注入（last-wins）。仅本地代理转发生效。
+        // - 保护传输层关键头（host/content-*），避免破坏转发本身；
+        // - 受管账号（Copilot / Codex OAuth）整体跳过，避免覆盖其指纹 / OAuth 头。
+        // 其余（含 authorization）允许覆盖，给公司内网网关换鉴权/路由留口子。
+        if !provider.uses_managed_account_auth() {
+            if let Some(meta) = provider.meta.as_ref() {
+                for (name, value) in meta.extra_headers_parsed() {
+                    if matches!(
+                        name.as_str(),
+                        "host" | "content-length" | "content-type" | "transfer-encoding"
+                    ) {
+                        continue;
+                    }
+                    ordered_headers.insert(name, value);
+                }
+            }
         }
 
         // Codex OAuth 反代尽量对齐官方 Codex CLI 的会话路由信号。
@@ -2403,6 +2429,28 @@ fn merge_query_params(base_query: Option<&str>, extra_param: Option<&str>) -> Op
     }
 }
 
+/// 深合并 `overlay` 进 `base`：两边都是 JSON 对象时递归合并各键；否则 `overlay` 整体
+/// 覆盖 `base`。用于供应商级 extra_body 注入——叶子冲突时 overlay（供应商配置）优先，
+/// 数组按整体替换（不做按索引合并，避免与上游语义打架）。
+fn deep_merge_json(base: &mut serde_json::Value, overlay: &serde_json::Value) {
+    use serde_json::Value;
+    match (base, overlay) {
+        (Value::Object(base_map), Value::Object(overlay_map)) => {
+            for (key, overlay_val) in overlay_map {
+                match base_map.get_mut(key) {
+                    Some(existing) => deep_merge_json(existing, overlay_val),
+                    None => {
+                        base_map.insert(key.clone(), overlay_val.clone());
+                    }
+                }
+            }
+        }
+        (base_slot, overlay_val) => {
+            *base_slot = overlay_val.clone();
+        }
+    }
+}
+
 fn append_query_to_full_url(base_url: &str, query: Option<&str>) -> String {
     match query {
         Some(query) if !query.is_empty() => {
@@ -2614,6 +2662,37 @@ mod tests {
     use serde_json::json;
     use std::collections::HashMap;
     use std::time::Duration;
+
+    #[test]
+    fn deep_merge_json_overlay_wins_and_merges_nested() {
+        // 客户端原始 body（base）已带 stream/messages 与一个 chat_template_kwargs，
+        // 供应商 extra_body（overlay）强制 enable_thinking=false 并追加 max_tokens。
+        let mut base = json!({
+            "stream": true,
+            "chat_template_kwargs": { "enable_thinking": true, "keep": 1 },
+        });
+        let overlay = json!({
+            "chat_template_kwargs": { "enable_thinking": false },
+            "max_tokens": 256,
+        });
+        deep_merge_json(&mut base, &overlay);
+
+        // 叶子冲突 overlay 胜；同级未冲突键保留；新键追加；顶层原键保留。
+        assert_eq!(
+            base.pointer("/chat_template_kwargs/enable_thinking"),
+            Some(&json!(false))
+        );
+        assert_eq!(base.pointer("/chat_template_kwargs/keep"), Some(&json!(1)));
+        assert_eq!(base.pointer("/max_tokens"), Some(&json!(256)));
+        assert_eq!(base.pointer("/stream"), Some(&json!(true)));
+    }
+
+    #[test]
+    fn deep_merge_json_array_replaced_not_merged() {
+        let mut base = json!({ "stop": ["a", "b"] });
+        deep_merge_json(&mut base, &json!({ "stop": ["c"] }));
+        assert_eq!(base.pointer("/stop"), Some(&json!(["c"])));
+    }
 
     fn test_provider_with_type(provider_type: Option<&str>) -> Provider {
         Provider {

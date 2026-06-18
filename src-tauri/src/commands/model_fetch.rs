@@ -15,17 +15,24 @@ pub async fn fetch_models_for_config(
     is_full_url: Option<bool>,
     models_url: Option<String>,
     custom_user_agent: Option<String>,
+    extra_headers: Option<indexmap::IndexMap<String, String>>,
 ) -> Result<Vec<FetchedModel>, String> {
     // 与转发 / 检测路径共用 parse_custom_user_agent：非法 UA 静默忽略（不阻断取模型）。
     let user_agent = crate::provider::parse_custom_user_agent(custom_user_agent.as_deref())
         .ok()
         .flatten();
+    // 供应商自定义头：与转发 / 连通检测共用 parse_extra_headers，非法项静默跳过。
+    let extra_headers = extra_headers
+        .as_ref()
+        .map(crate::provider::parse_extra_headers)
+        .unwrap_or_default();
     model_fetch::fetch_models(
         &base_url,
         &api_key,
         is_full_url.unwrap_or(false),
         models_url.as_deref(),
         user_agent,
+        &extra_headers,
     )
     .await
 }

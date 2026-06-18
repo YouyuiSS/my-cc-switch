@@ -26,6 +26,8 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
+import { ExtraInjectionFields } from "./ExtraInjectionFields";
+import { parseExtraHeadersText } from "@/lib/extraInjection";
 import { cn } from "@/lib/utils";
 import type {
   CodexApiFormat,
@@ -78,6 +80,12 @@ interface CodexFormFieldsProps {
   // Local proxy User-Agent override
   customUserAgent: string;
   onCustomUserAgentChange: (value: string) => void;
+
+  // Local proxy extra_headers / extra_body 注入（仅自定义供应商）。原始 JSON 文本。
+  extraHeadersText: string;
+  onExtraHeadersChange: (value: string) => void;
+  extraBodyText: string;
+  onExtraBodyChange: (value: string) => void;
 }
 
 type CodexCatalogRow = CodexCatalogModel & { rowId: string };
@@ -136,6 +144,10 @@ export function CodexFormFields({
   speedTestEndpoints,
   customUserAgent,
   onCustomUserAgentChange,
+  extraHeadersText,
+  onExtraHeadersChange,
+  extraBodyText,
+  onExtraBodyChange,
 }: CodexFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -150,7 +162,11 @@ export function CodexFormFields({
   const supportsEffort = codexChatReasoning.supportsEffort === true;
 
   // needsLocalRouting 非默认值说明预设/用户动过路由配置，需要让模型映射保持可见
-  const hasAnyAdvancedValue = !!customUserAgent || needsLocalRouting;
+  const hasAnyAdvancedValue =
+    !!customUserAgent ||
+    needsLocalRouting ||
+    !!extraHeadersText ||
+    !!extraBodyText;
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAnyAdvancedValue);
 
   // 预设/编辑加载填充高级值后自动展开（仅从折叠→展开，不会自动折叠）
@@ -240,6 +256,7 @@ export function CodexFormFields({
       isFullUrl,
       undefined,
       customUserAgent,
+      parseExtraHeadersText(extraHeadersText),
     )
       .then((models) => {
         setFetchedModels(models);
@@ -256,7 +273,14 @@ export function CodexFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [codexBaseUrl, codexApiKey, isFullUrl, customUserAgent, t]);
+  }, [
+    codexBaseUrl,
+    codexApiKey,
+    isFullUrl,
+    customUserAgent,
+    extraHeadersText,
+    t,
+  ]);
 
   const handleAddCatalogRow = useCallback(() => {
     if (!onCatalogModelsChange) return;
@@ -491,6 +515,16 @@ export function CodexFormFields({
                 onChange={onCustomUserAgentChange}
               />
             </div>
+
+            {category === "custom" && (
+              <ExtraInjectionFields
+                idPrefix="codex"
+                headersText={extraHeadersText}
+                onHeadersChange={onExtraHeadersChange}
+                bodyText={extraBodyText}
+                onBodyChange={onExtraBodyChange}
+              />
+            )}
 
             {/* 模型映射 —— 仅在本地路由 + 可编辑时显示；上方恒有 UA 字段，分隔线无需条件 */}
             {needsLocalRouting && canEditCatalog && (

@@ -241,6 +241,33 @@ export function ProviderForm(props: ProviderFormProps) {
   return <ProviderFormFull {...props} />;
 }
 
+/** meta 上的 JSON 对象（extraHeaders / extraBody）→ 编辑器初始文本。空对象/未设置 = 空串。 */
+function stringifyMetaObject(obj: Record<string, unknown> | undefined): string {
+  return obj && Object.keys(obj).length > 0 ? JSON.stringify(obj, null, 2) : "";
+}
+
+/** 编辑器文本 → 待存对象。仅当是非空 JSON 对象才返回；空/非法/数组一律 undefined（不写入 meta）。 */
+function parseObjectOrUndefined(
+  text: string,
+): Record<string, unknown> | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      Object.keys(parsed).length > 0
+    ) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // 非法 JSON：保存时忽略（编辑器内已有 lint 红线提示，不阻断保存）
+  }
+  return undefined;
+}
+
 function ProviderFormFull({
   appId,
   providerId,
@@ -356,6 +383,8 @@ function ProviderFormFull({
     });
     setCodexChatReasoning(initialData?.meta?.codexChatReasoning ?? {});
     setCustomUserAgent(initialData?.meta?.customUserAgent ?? "");
+    setExtraHeadersText(stringifyMetaObject(initialData?.meta?.extraHeaders));
+    setExtraBodyText(stringifyMetaObject(initialData?.meta?.extraBody));
   }, [appId, initialData, supportsFullUrl]);
 
   const defaultValues: ProviderFormData = useMemo(
@@ -514,6 +543,12 @@ function ProviderFormFull({
     );
   const [customUserAgent, setCustomUserAgent] = useState<string>(
     () => initialData?.meta?.customUserAgent ?? "",
+  );
+  const [extraHeadersText, setExtraHeadersText] = useState<string>(() =>
+    stringifyMetaObject(initialData?.meta?.extraHeaders),
+  );
+  const [extraBodyText, setExtraBodyText] = useState<string>(() =>
+    stringifyMetaObject(initialData?.meta?.extraBody),
   );
 
   const {
@@ -1396,6 +1431,17 @@ function ProviderFormFull({
         (appId === "claude" || appId === "codex") && category !== "official"
           ? customUserAgent.trim() || undefined
           : undefined,
+      // extra_headers / extra_body：仅自定义供应商可配置（公司自有/异常网关的逃生口）。
+      extraHeaders:
+        (appId === "claude" || appId === "codex") && category === "custom"
+          ? (parseObjectOrUndefined(extraHeadersText) as
+              | Record<string, string>
+              | undefined)
+          : undefined,
+      extraBody:
+        (appId === "claude" || appId === "codex") && category === "custom"
+          ? parseObjectOrUndefined(extraBodyText)
+          : undefined,
       testConfig: testConfig.enabled ? testConfig : undefined,
       costMultiplier: pricingConfig.enabled
         ? pricingConfig.costMultiplier
@@ -2023,6 +2069,10 @@ function ProviderFormFull({
               onFullUrlChange={setLocalIsFullUrl}
               customUserAgent={customUserAgent}
               onCustomUserAgentChange={setCustomUserAgent}
+              extraHeadersText={extraHeadersText}
+              onExtraHeadersChange={setExtraHeadersText}
+              extraBodyText={extraBodyText}
+              onExtraBodyChange={setExtraBodyText}
             />
           )}
 
@@ -2057,6 +2107,10 @@ function ProviderFormFull({
               speedTestEndpoints={speedTestEndpoints}
               customUserAgent={customUserAgent}
               onCustomUserAgentChange={setCustomUserAgent}
+              extraHeadersText={extraHeadersText}
+              onExtraHeadersChange={setExtraHeadersText}
+              extraBodyText={extraBodyText}
+              onExtraBodyChange={setExtraBodyText}
             />
           )}
 

@@ -95,6 +95,10 @@ const renderCopilotForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) => {
     onFullUrlChange: vi.fn(),
     customUserAgent: "",
     onCustomUserAgentChange: vi.fn(),
+    extraHeadersText: "",
+    onExtraHeadersChange: vi.fn(),
+    extraBodyText: "",
+    onExtraBodyChange: vi.fn(),
     ...overrides,
   };
 

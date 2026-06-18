@@ -48,6 +48,8 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
+import { ExtraInjectionFields } from "./ExtraInjectionFields";
+import { parseExtraHeadersText } from "@/lib/extraInjection";
 import type {
   ProviderCategory,
   ClaudeApiFormat,
@@ -145,6 +147,12 @@ interface ClaudeFormFieldsProps {
   // Local proxy User-Agent override
   customUserAgent: string;
   onCustomUserAgentChange: (value: string) => void;
+
+  // Local proxy extra_headers / extra_body 注入（仅自定义供应商）。原始 JSON 文本。
+  extraHeadersText: string;
+  onExtraHeadersChange: (value: string) => void;
+  extraBodyText: string;
+  onExtraBodyChange: (value: string) => void;
 }
 
 export function ClaudeFormFields({
@@ -201,6 +209,10 @@ export function ClaudeFormFields({
   onFullUrlChange,
   customUserAgent,
   onCustomUserAgentChange,
+  extraHeadersText,
+  onExtraHeadersChange,
+  extraBodyText,
+  onExtraBodyChange,
 }: ClaudeFormFieldsProps) {
   const { t } = useTranslation();
   const hasAnyAdvancedValue = !!(
@@ -211,7 +223,9 @@ export function ClaudeFormFields({
     defaultFableModel ||
     apiFormat !== "anthropic" ||
     apiKeyField !== "ANTHROPIC_AUTH_TOKEN" ||
-    customUserAgent
+    customUserAgent ||
+    extraHeadersText ||
+    extraBodyText
   );
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAnyAdvancedValue);
 
@@ -264,7 +278,14 @@ export function ClaudeFormFields({
     const modelsUrl = matchedPreset?.modelsUrl;
 
     setIsFetchingModels(true);
-    fetchModelsForConfig(baseUrl, apiKey, isFullUrl, modelsUrl, customUserAgent)
+    fetchModelsForConfig(
+      baseUrl,
+      apiKey,
+      isFullUrl,
+      modelsUrl,
+      customUserAgent,
+      parseExtraHeadersText(extraHeadersText),
+    )
       .then((models) => {
         setFetchedModels(models);
         showModelFetchResult(models.length);
@@ -274,7 +295,15 @@ export function ClaudeFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [baseUrl, apiKey, isFullUrl, customUserAgent, showModelFetchResult, t]);
+  }, [
+    baseUrl,
+    apiKey,
+    isFullUrl,
+    customUserAgent,
+    extraHeadersText,
+    showModelFetchResult,
+    t,
+  ]);
 
   const handleFetchCopilotModels = useCallback(() => {
     if (!isCopilotAuthenticated) {
@@ -963,6 +992,16 @@ export function ClaudeFormFields({
               value={customUserAgent}
               onChange={onCustomUserAgentChange}
             />
+
+            {category === "custom" && (
+              <ExtraInjectionFields
+                idPrefix="claude"
+                headersText={extraHeadersText}
+                onHeadersChange={onExtraHeadersChange}
+                bodyText={extraBodyText}
+                onBodyChange={onExtraBodyChange}
+              />
+            )}
           </CollapsibleContent>
         </Collapsible>
       )}

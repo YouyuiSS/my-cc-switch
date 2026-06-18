@@ -1,4 +1,4 @@
-use http::header::{HeaderValue, InvalidHeaderValue};
+use http::header::{HeaderName, HeaderValue, InvalidHeaderValue};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -458,6 +458,17 @@ pub struct ProviderMeta {
     /// Custom User-Agent for local proxy routing.
     #[serde(rename = "customUserAgent", skip_serializing_if = "Option::is_none")]
     pub custom_user_agent: Option<String>,
+    /// 供应商级自定义请求头（仅自定义供应商可配置）。每次经本地代理转发的请求都会
+    /// 覆盖式注入；连通检测 / 拉取模型列表也带上（公司网关可能靠自定义头鉴权/路由）。
+    /// 非法的 header 名/值在运行时静默跳过（见 [`parse_extra_headers`]）。
+    /// 用 IndexMap 保留用户填写顺序，与 forwarder 的有序 header 构建一致。
+    #[serde(rename = "extraHeaders", skip_serializing_if = "Option::is_none")]
+    pub extra_headers: Option<IndexMap<String, String>>,
+    /// 供应商级额外请求体字段（仅自定义供应商可配置）。每次经本地代理转发时深合并进
+    /// 上游 JSON body；叶子冲突时本字段优先（强制公司网关所需的非标参数，如关 thinking）。
+    /// 非 object 值在运行时整体忽略。
+    #[serde(rename = "extraBody", skip_serializing_if = "Option::is_none")]
+    pub extra_body: Option<Value>,
     /// 累加模式应用中，该 provider 是否已写入 live config。
     /// `None` 表示旧数据/未知状态，`Some(false)` 表示明确仅存在于数据库中。
     #[serde(rename = "liveConfigManaged", skip_serializing_if = "Option::is_none")]
@@ -496,6 +507,29 @@ pub fn parse_custom_user_agent(
     }
 }
 
+/// 把供应商级 `extra_headers` 解析成合法的 `(HeaderName, HeaderValue)` 列表。
+///
+/// 与 [`parse_custom_user_agent`] 同口径——运行时**宽容**：名/值非法或键 trim 后为空的
+/// 条目逐条静默跳过，绝不让单个坏头使整条转发 / 连通检测 / 取模型报错（deeplink 导入等
+/// 非表单路径也走这里，需容错）。保持 `IndexMap` 的插入顺序，与 forwarder 有序 header
+/// 构建一致。
+pub fn parse_extra_headers(headers: &IndexMap<String, String>) -> Vec<(HeaderName, HeaderValue)> {
+    let mut out = Vec::with_capacity(headers.len());
+    for (name, value) in headers {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(trimmed.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            out.push((name, value));
+        }
+    }
+    out
+}
+
 impl ProviderMeta {
     /// Codex OAuth FAST mode 是否启用。默认关闭，因为 `service_tier="priority"`
     /// 会按更高速率消耗 ChatGPT 订阅配额，用户需显式开启以换取更低延迟。
@@ -506,6 +540,14 @@ impl ProviderMeta {
     /// 经校验的 Provider 级自定义 User-Agent。见 [`parse_custom_user_agent`]。
     pub fn custom_user_agent_header(&self) -> Result<Option<HeaderValue>, InvalidHeaderValue> {
         parse_custom_user_agent(self.custom_user_agent.as_deref())
+    }
+
+    /// 经校验的供应商级自定义请求头。见 [`parse_extra_headers`]。未配置时返回空列表。
+    pub fn extra_headers_parsed(&self) -> Vec<(HeaderName, HeaderValue)> {
+        self.extra_headers
+            .as_ref()
+            .map(parse_extra_headers)
+            .unwrap_or_default()
     }
 
     /// 解析指定托管认证供应商绑定的账号 ID。
@@ -953,6 +995,58 @@ mod tests {
         let value = serde_json::to_value(&meta).expect("serialize ProviderMeta");
 
         assert!(value.get("pricingModelSource").is_none());
+    }
+
+    #[test]
+    fn provider_meta_round_trips_extra_headers_and_body() {
+        let mut headers = indexmap::IndexMap::new();
+        headers.insert("X-Reasoning-Format".to_string(), "think".to_string());
+        let meta = ProviderMeta {
+            extra_headers: Some(headers),
+            extra_body: Some(json!({ "chat_template_kwargs": { "enable_thinking": false } })),
+            ..ProviderMeta::default()
+        };
+
+        let value = serde_json::to_value(&meta).expect("serialize ProviderMeta");
+        assert_eq!(
+            value.pointer("/extraHeaders/X-Reasoning-Format"),
+            Some(&json!("think"))
+        );
+        assert_eq!(
+            value.pointer("/extraBody/chat_template_kwargs/enable_thinking"),
+            Some(&json!(false))
+        );
+        // camelCase 出库，无 snake_case 残留
+        assert!(value.get("extra_headers").is_none());
+        assert!(value.get("extra_body").is_none());
+
+        let back: ProviderMeta = serde_json::from_value(value).expect("deserialize ProviderMeta");
+        assert_eq!(
+            back.extra_headers.unwrap().get("X-Reasoning-Format"),
+            Some(&"think".to_string())
+        );
+        assert!(back.extra_body.unwrap().is_object());
+    }
+
+    #[test]
+    fn provider_meta_omits_extra_fields_when_none() {
+        let value = serde_json::to_value(ProviderMeta::default()).expect("serialize");
+        assert!(value.get("extraHeaders").is_none());
+        assert!(value.get("extraBody").is_none());
+    }
+
+    #[test]
+    fn parse_extra_headers_skips_invalid_and_empty() {
+        let mut headers = indexmap::IndexMap::new();
+        headers.insert("X-Ok".to_string(), "value".to_string());
+        headers.insert("   ".to_string(), "blank-name".to_string()); // 空键 → 跳过
+        headers.insert("Bad Header".to_string(), "space-in-name".to_string()); // 非法名 → 跳过
+        headers.insert("X-Bad-Value".to_string(), "line\nbreak".to_string()); // 非法值 → 跳过
+
+        let parsed = super::parse_extra_headers(&headers);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0.as_str(), "x-ok");
+        assert_eq!(parsed[0].1.to_str().unwrap(), "value");
     }
 
     #[test]
